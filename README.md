@@ -15,6 +15,25 @@ That is it. The script installs to `~/Applications/granola`, adds a desktop entr
 
 Set `INSTALL_DIR=` to install somewhere else. You need x86-64 and g++ 11 or newer. Tested on Pop!\_OS (Ubuntu 20.04 base, glibc 2.32) with Granola 7.452.1 and Electron 42.7.0.
 
+## Ubuntu 24.04 and newer: AppArmor
+
+Ubuntu 24.04+ restricts unprivileged user namespaces, so Electron's sandbox aborts at launch with "The SUID sandbox helper binary was found, but is not configured correctly". VS Code, Slack and Chrome ship an AppArmor profile for this; Granola needs one too. `granola-linux.sh` detects the restriction and prints the command. Run it once (it needs `sudo`); the profile survives reinstalls and updates because the install path does not change:
+
+```bash
+sudo tee /etc/apparmor.d/granola >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile granola /home/YOU/Applications/granola/electron flags=(unconfined) {
+  userns,
+  include if exists <local/granola>
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/granola
+```
+
+Replace `/home/YOU` with your home directory (or your `INSTALL_DIR`). Do not use `--no-sandbox`: the app renders remote web content.
+
 ## What works
 
 | | |

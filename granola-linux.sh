@@ -247,6 +247,30 @@ ELECTRON_RUN_AS_NODE=1 NODE_PATH="$INSTALL_DIR/resources/app.asar/node_modules" 
   " || die "smoke test failed, the app would not start"
 info "encrypted database, updateHook and tables_used() all work"
 
+# Ubuntu 24.04+ blocks unprivileged user namespaces through AppArmor, so
+# Chromium's sandbox aborts at launch ("The SUID sandbox helper binary was
+# found, but is not configured correctly"). Like VS Code or Slack, the app
+# needs an AppArmor profile that allows userns. Creating it needs root, so we
+# only print the command. The profile is bound to the electron path, which
+# stays the same across updates.
+if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]] \
+   && ! grep -qsF "$INSTALL_DIR/electron" /etc/apparmor.d/* 2>/dev/null; then
+  printf '\n\033[33m!\033[0m This system restricts user namespaces (AppArmor). Granola will not start\n'
+  printf '  until it has an AppArmor profile. Run once:\n\n'
+  cat <<APPARMOR
+sudo tee /etc/apparmor.d/granola >/dev/null <<'EOF'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile granola $INSTALL_DIR/electron flags=(unconfined) {
+  userns,
+  include if exists <local/granola>
+}
+EOF
+sudo apparmor_parser -r /etc/apparmor.d/granola
+APPARMOR
+fi
+
 printf '\n\033[32m✓ Granola %s is installed.\033[0m\n' "$APP_VER"
 if [[ "${SKIP_DESKTOP:-0}" == 1 ]]; then
   printf '  No desktop entry written (SKIP_DESKTOP=1). Run:\n    %s\n\n' "$INSTALL_DIR/granola.sh"
