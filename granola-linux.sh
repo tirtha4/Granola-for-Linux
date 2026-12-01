@@ -256,7 +256,14 @@ info "encrypted database, updateHook and tables_used() all work"
 if [[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" == 1 ]] \
    && ! grep -qsF "$INSTALL_DIR/electron" /etc/apparmor.d/* 2>/dev/null; then
   printf '\n\033[33m!\033[0m This system restricts user namespaces (AppArmor). Granola will not start\n'
-  printf '  until it has an AppArmor profile. Run once:\n\n'
+  printf '  until it has an AppArmor profile.\n'
+  printf '  Trade-off: the profile lifts the restriction for %s, a file your\n' "$INSTALL_DIR/electron"
+  printf '  user can replace, so any process running as you could use it too.\n'
+  if [[ ! "$INSTALL_DIR" =~ ^/[A-Za-z0-9._/+@-]+$ ]]; then
+    printf '  INSTALL_DIR contains characters that cannot go into an AppArmor profile;\n'
+    printf '  reinstall to a plain path (letters, digits, . _ - + @ /).\n\n'
+  else
+  printf '  To accept it, run once:\n\n'
   cat <<APPARMOR
 sudo tee /etc/apparmor.d/granola >/dev/null <<'EOF'
 abi <abi/4.0>,
@@ -269,6 +276,7 @@ profile granola $INSTALL_DIR/electron flags=(unconfined) {
 EOF
 sudo apparmor_parser -r /etc/apparmor.d/granola
 APPARMOR
+  fi
 fi
 
 printf '\n\033[32m✓ Granola %s is installed.\033[0m\n' "$APP_VER"

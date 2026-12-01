@@ -32,7 +32,9 @@ EOF
 sudo apparmor_parser -r /etc/apparmor.d/granola
 ```
 
-Replace `/home/YOU` with your home directory (or your `INSTALL_DIR`). Do not use `--no-sandbox`: the app renders remote web content.
+Replace `/home/YOU` with your home directory (or your `INSTALL_DIR`).
+
+Trade-off: VS Code's profile points at a root-owned binary under `/usr/share`. This one points at a file in your home directory, which any process running as you can replace, so the profile lifts the user-namespace restriction for whatever sits at that path. It is still far safer than `--no-sandbox` (the app renders remote web content). A root-owned install (for example under `/opt`) avoids the trade-off but then every update needs root, which the automatic updater does not do.
 
 ## What works
 
