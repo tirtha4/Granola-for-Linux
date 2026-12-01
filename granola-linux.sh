@@ -123,19 +123,64 @@ step "Rebuilding better-sqlite3-multiple-ciphers for Linux"
 # npm builds do not have it, so dropping in a stock prebuilt binary gets you a
 # window that dies with "r.updateHook is not a function".
 #
-# Their full C++ source is inside app.asar.unpacked, so build *that*. Only
-# binding.gyp is missing from the bundle; take it from the matching npm release.
+# Older Granola bundles carried the fork's full C++ source in
+# app.asar.unpacked (only binding.gyp was missing). Newer ones (7.749+) ship only
+# a macOS binary, so we build upstream from npm and apply
+# patches/better-sqlite3-updatehook-<version>.patch, which re-adds updateHook()
+# on top of sqlite3_update_hook() and enables SQLITE_ENABLE_BYTECODE_VTAB (plus,
+# for 12.x, a few V8 15 API fixes for Electron 45+). There is one patch per
+# upstream version: the C++ changes too much between releases to guess.
 BS3="$INSTALL_DIR/resources/app.asar.unpacked/node_modules/better-sqlite3-multiple-ciphers"
 BS3_VER="$(node -p "require('$BS3/package.json').version")"
-info "building Granola's fork of v$BS3_VER from source"
+PATCH_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches"
+PATCH="$PATCH_DIR/better-sqlite3-updatehook-$BS3_VER.patch"
 
-cp -r "$BS3" "$WORK/bs3"
-( cd "$WORK" && npm pack "better-sqlite3-multiple-ciphers@$BS3_VER" --silent >/dev/null \
-    && tar xzf better-sqlite3-multiple-ciphers-*.tgz ) || die "could not fetch binding.gyp from npm"
-cp "$WORK/package/binding.gyp" "$WORK/bs3/"
+if [[ -d "$BS3/src" ]]; then
+  info "building Granola's fork of v$BS3_VER from the bundled source"
+  cp -r "$BS3" "$WORK/bs3"
+  ( cd "$WORK" && npm pack "better-sqlite3-multiple-ciphers@$BS3_VER" --silent >/dev/null \
+      && tar xzf better-sqlite3-multiple-ciphers-*.tgz ) || die "could not fetch build files from npm"
+  # Fill in whatever the bundle omits (binding.gyp, deps/, src/) without
+  # overwriting Granola's patched files.
+  for item in binding.gyp deps src; do
+    if [[ -e "$WORK/package/$item" && ! -e "$WORK/bs3/$item" ]]; then
+      cp -r "$WORK/package/$item" "$WORK/bs3/"
+    fi
+  done
+else
+  command -v patch >/dev/null || die "'patch' not found. Please install it."
+  if [[ ! -f "$PATCH" ]]; then
+    have="$(cd "$PATCH_DIR" 2>/dev/null && ls better-sqlite3-updatehook-*.patch 2>/dev/null | tr '\n' ' ')"
+    have="${have% }"
+    die "Granola bundles better-sqlite3-multiple-ciphers v$BS3_VER, which has no updateHook patch yet: missing patches/$(basename "$PATCH") (available: ${have:-none}). Port the closest one to v$BS3_VER."
+  fi
+  info "bundle has no C++ source; building upstream v$BS3_VER from npm + $(basename "$PATCH")"
+  ( cd "$WORK" && npm pack "better-sqlite3-multiple-ciphers@$BS3_VER" --silent >/dev/null \
+      && tar xzf better-sqlite3-multiple-ciphers-*.tgz ) || die "could not fetch better-sqlite3-multiple-ciphers@$BS3_VER from npm"
+  mv "$WORK/package" "$WORK/bs3"
+  # Upstream ships some files with CRLF line endings and some with LF, and that
+  # changes between releases. Strip CRs from every file the patch touches and
+  # from the patch itself, so a patch applies whatever the endings are.
+  sed 's/\r$//' "$PATCH" > "$WORK/bs3.patch"
+  while IFS= read -r f; do
+    if [[ -f "$WORK/bs3/$f" ]]; then sed -i 's/\r$//' "$WORK/bs3/$f"; fi
+  done < <(sed -n 's|^+++ b/\([^[:space:]]*\).*|\1|p' "$WORK/bs3.patch")
+  ( cd "$WORK/bs3" && patch -p1 --forward < "$WORK/bs3.patch" >"$WORK/patch.log" 2>&1 ) \
+    || { cat "$WORK/patch.log" >&2; die "$(basename "$PATCH") does not apply to v$BS3_VER; it needs updating"; }
+fi
+
+# 13.x moved to Node-API: binding.gyp includes node-addon-api's headers, and it
+# skips the native build when the package ships a prebuilt binary for the host
+# unless force_build=1. Prebuilts lack updateHook, so drop them as well: the
+# loader must never fall back to one.
+rm -rf "$WORK/bs3/prebuilds"
+if grep -q node-addon-api "$WORK/bs3/binding.gyp"; then
+  ( cd "$WORK/bs3" && npm install --omit=dev --ignore-scripts --no-audit --no-fund \
+      --no-package-lock --silent >/dev/null ) || die "could not install node-addon-api from npm"
+fi
 
 ( cd "$WORK/bs3" && CC="$CC" CXX="$CXX" npx --yes node-gyp rebuild --release \
-    --runtime=electron --target="$EL_VER" --arch=x64 \
+    --runtime=electron --target="$EL_VER" --arch=x64 --force_build=1 \
     --dist-url=https://electronjs.org/headers ) >"$WORK/build.log" 2>&1 \
   || { tail -30 "$WORK/build.log"; die "native build failed (full log: $WORK/build.log)"; }
 
@@ -143,8 +188,14 @@ cp "$WORK/bs3/build/Release/better_sqlite3.node" \
    "$WORK/bs3/build/Release/test_extension.node" "$BS3/build/Release/"
 
 
-step "Installing launcher and desktop entry"
+if [[ "${SKIP_DESKTOP:-0}" == 1 ]]; then
+  step "Installing launcher (SKIP_DESKTOP=1: desktop entry left alone)"
+else
+  step "Installing launcher and desktop entry"
+fi
 
+# The launcher finds its own folder at run time, so the install folder can be
+# renamed or swapped after the fact.
 cat > "$INSTALL_DIR/granola.sh" <<EOF
 #!/usr/bin/env bash
 DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
@@ -152,8 +203,11 @@ exec "\$DIR/electron" --ozone-platform-hint=auto "\$@"
 EOF
 chmod +x "$INSTALL_DIR/granola.sh"
 
-mkdir -p "$(dirname "$DESKTOP_FILE")"
-cat > "$DESKTOP_FILE" <<EOF
+# SKIP_DESKTOP=1 builds without touching the desktop entry or the granola://
+# handler, e.g. to stage an update next to a running install.
+if [[ "${SKIP_DESKTOP:-0}" != 1 ]]; then
+  mkdir -p "$(dirname "$DESKTOP_FILE")"
+  cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Granola
@@ -166,9 +220,10 @@ StartupWMClass=granola
 MimeType=x-scheme-handler/granola;
 EOF
 
-command -v update-desktop-database >/dev/null && update-desktop-database "$(dirname "$DESKTOP_FILE")" 2>/dev/null || true
+  command -v update-desktop-database >/dev/null && update-desktop-database "$(dirname "$DESKTOP_FILE")" 2>/dev/null || true
 
-command -v xdg-mime >/dev/null && xdg-mime default "$(basename "$DESKTOP_FILE")" x-scheme-handler/granola 2>/dev/null || true
+  command -v xdg-mime >/dev/null && xdg-mime default "$(basename "$DESKTOP_FILE")" x-scheme-handler/granola 2>/dev/null || true
+fi
 
 
 step "Smoke-testing the native module"
@@ -181,13 +236,20 @@ ELECTRON_RUN_AS_NODE=1 NODE_PATH="$INSTALL_DIR/resources/app.asar/node_modules" 
     db.pragma(\"key='smoketest'\");
     db.exec('CREATE TABLE t(a)');
     let fired = false;
-    db.updateHook(() => { fired = true; });
+    // Granola reads the table name from the third argument.
+    db.updateHook((op, dbName, table, rowid) => { fired = op === 'insert' && dbName === 'main' && table === 't' && rowid === 1; });
     db.prepare('INSERT INTO t VALUES (1)').run();
     if (db.prepare('SELECT count(*) c FROM t').get().c !== 1) throw new Error('insert failed');
     if (!fired) throw new Error('updateHook did not fire');
+    // The renderer asks SQLite which tables a query touches (needs SQLITE_ENABLE_BYTECODE_VTAB).
+    if (db.prepare('SELECT count(*) c FROM tables_used(?)').get('SELECT * FROM t').c < 1) throw new Error('tables_used() unavailable');
     db.close();
   " || die "smoke test failed, the app would not start"
-info "encrypted database + updateHook both work"
+info "encrypted database, updateHook and tables_used() all work"
 
 printf '\n\033[32m✓ Granola %s is installed.\033[0m\n' "$APP_VER"
-printf '  Launch it from your application menu, or run:\n    %s\n\n' "$INSTALL_DIR/granola.sh"
+if [[ "${SKIP_DESKTOP:-0}" == 1 ]]; then
+  printf '  No desktop entry written (SKIP_DESKTOP=1). Run:\n    %s\n\n' "$INSTALL_DIR/granola.sh"
+else
+  printf '  Launch it from your application menu, or run:\n    %s\n\n' "$INSTALL_DIR/granola.sh"
+fi

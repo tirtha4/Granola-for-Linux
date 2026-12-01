@@ -26,7 +26,20 @@ Set `INSTALL_DIR=` to install somewhere else. You need x86-64 and g++ 11 or newe
 | ⚠️ | System audio capture is limited. The macOS build uses Core Audio to hear the other side of a call. On Linux the app falls back to a browser style capture path. |
 | ❌ | Apple Calendar (EventKit). Google and Microsoft calendars still work, since those run on the server. |
 | ❌ | Global hotkeys |
-| ❌ | Auto-update. Run the script again with a newer `.dmg`. |
+| ⚠️ | The app's own auto-update. `granola-update.sh` does it instead, see [Automatic updates](#automatic-updates). |
+
+## Automatic updates
+
+Run `./granola-update.sh --install-timer` once. It installs a systemd user timer that runs `granola-update.sh` every hour from 19:00 to 23:00. The first of those runs that finds Granola up to date, or installs the update, marks the day as done, so updates happen at most once a day, and only in the evening. A run missed while the computer was off is not caught up at boot, and the script does nothing before 19:00, even when systemd catches up a run missed during suspend.
+
+When Granola's update feed has a newer version, the script downloads the `.dmg` to `~/.cache/granola-linux/`, builds it with `granola-linux.sh` into `~/Applications/granola-next`, then swaps it in place of `~/Applications/granola`. If Granola is open, the new build waits in `granola-next` and the next hourly run installs it once Granola is closed. The previous version is kept in `~/Applications/granola-prev`; to roll back, quit Granola and swap the two folders. A failed build leaves the installed version untouched. A desktop notification tells you when an update is installed, when one waits for Granola to close, and when a run fails.
+
+- `./granola-update.sh --check` prints the installed and latest versions and changes nothing.
+- `./granola-update.sh --force` runs now, even before 19:00 or if today's update is already done.
+- `journalctl --user -u granola-update` shows the logs, `systemctl --user list-timers granola-update.timer` the next run.
+- `./granola-update.sh --uninstall-timer` removes the timer. `./uninstall.sh` removes it too.
+
+The timer runs the script from this folder, so keep the clone where it was when you installed the timer, or run `--install-timer` again after moving it.
 
 ## Build it yourself
 
