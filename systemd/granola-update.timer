@@ -1,0 +1,16 @@
+# Every hour from 19:00 to 23:00. granola-update.sh stamps the day once it is
+# up to date or has installed the update, so later runs that day do nothing.
+# Not Persistent: a run missed while the machine was off is not caught up at
+# boot. A run missed during suspend does fire at resume (systemd catches up
+# calendar timers); granola-update.sh does nothing before 19:00, so that never
+# updates in the morning either.
+[Unit]
+Description=Daily Granola update check (evenings)
+
+[Timer]
+OnCalendar=*-*-* 19..23:00:00
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

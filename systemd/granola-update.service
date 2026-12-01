@@ -1,0 +1,13 @@
+# Installed by `granola-update.sh --install-timer`, which replaces
+# @GRANOLA_UPDATE@ with the absolute path of granola-update.sh.
+[Unit]
+Description=Update the Linux build of Granola
+
+[Service]
+Type=oneshot
+ExecStart=@GRANOLA_UPDATE@
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# A rebuild (download + native module compile) takes a few minutes.
+TimeoutStartSec=1h
+Nice=10
+IOSchedulingClass=idle
