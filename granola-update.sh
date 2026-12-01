@@ -74,12 +74,17 @@ install_version() {
 fetch_latest() {
   local feed effective
   feed="$(mktemp)"
-  effective="$(curl -fsSL --max-time 60 -w '%{url_effective}' -o "$feed" "$FEED_URL")" \
+  effective="$(curl -fsSL --proto =https --proto-redir =https --max-time 60 -w '%{url_effective}' -o "$feed" "$FEED_URL")" \
     || { rm -f "$feed"; fail "could not read the update feed $FEED_URL"; }
   LATEST="$(sed -n 's/^version:[[:space:]]*//p' "$feed" | tr -d "\"' \r" | head -1)"
   rm -f "$feed"
   [[ "$LATEST" =~ ^[0-9]+(\.[0-9]+)+$ ]] || fail "unexpected version '$LATEST' in the update feed"
   RELEASE_BASE="${effective%/*}"
+  # The feed redirects to Granola's CDN; refuse any other host before
+  # downloading a build from it. The feed publishes no checksum for the .dmg
+  # (only for the .zip), so HTTPS to a known host is the integrity guarantee.
+  [[ "$RELEASE_BASE" =~ ^https://(dr2v7l5emb758\.cloudfront\.net|api\.granola\.ai)/[0-9.]+$ ]] \
+    || fail "update feed redirected to an unexpected location: $RELEASE_BASE"
 }
 
 # True when $1 is a strictly higher version than $2.
@@ -106,7 +111,7 @@ download_dmg() {
     log "using cached $DMG"
   else
     log "downloading $url"
-    curl -fL --retry 3 --max-time 1800 --no-progress-meter -o "$DMG.part" "$url" \
+    curl -fL --proto =https --proto-redir =https --retry 3 --max-time 1800 --no-progress-meter -o "$DMG.part" "$url" \
       || { rm -f "$DMG.part"; fail "download failed: $url"; }
     mv "$DMG.part" "$DMG"
   fi
