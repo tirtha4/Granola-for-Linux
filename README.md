@@ -6,8 +6,8 @@
 
 ## Run it
 
-1. Download the `.dmg` from [granola.ai/download](https://www.granola.ai/download)
-2. Install what you need: `sudo apt install g++-11 nodejs npm python3 curl make`
+1. Download the full `.dmg` (a few hundred MB) from [notes.granola.ai/download?full_dmg=true](https://notes.granola.ai/download?full_dmg=true). The default download is a ~700 KB web installer that does not contain the app.
+2. Install what you need: `sudo apt install g++-11 nodejs npm python3 curl make patch`
 3. Run `./granola-linux.sh "Granola - AI Notepad.dmg"`
 4. Open Granola from your app menu and sign in
 
@@ -42,6 +42,8 @@ If you would rather not run the script, the conversion takes six steps:
 Four of those six fail with errors that do not point at the real cause. `granola-linux.sh` has the exact commands, with comments explaining each one.
 
 ## Notes
+
+- Since about 7.891.3, Granola no longer bundles the C++ source of its sqlite fork. The script then builds the upstream npm release with `patches/better-sqlite3-granola.patch`, which re-adds `updateHook()` and `SQLITE_ENABLE_BYTECODE_VTAB`. That patch is a reimplementation, not Granola's own code. Tested with Granola 7.891.3 and Electron 45.5.0.
 
 - Nothing here gets around licensing or sign-in. You use your own account and the app talks to Granola's real servers. The only patch is a platform label that their API refuses to accept.
 - Granola's code belongs to Granola. Do not commit `app.asar` or the `.dmg`. The `.gitignore` covers both.
