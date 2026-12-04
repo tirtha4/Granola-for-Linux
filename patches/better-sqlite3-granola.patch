@@ -1,0 +1,83 @@
+--- a/src/objects/database.hpp
++++ b/src/objects/database.hpp
+@@ -78,6 +78,8 @@
+ 	static NODE_METHOD(JS_close);
+ 	static NODE_METHOD(JS_defaultSafeIntegers);
+ 	static NODE_METHOD(JS_unsafeMode);
++	static NODE_METHOD(JS_updateHook);
++	static void UpdateHookCallback(void* self, int op, const char* db_name, const char* table, sqlite3_int64 rowid);
+ 	static NODE_GETTER(JS_open);
+ 	static NODE_GETTER(JS_inTransaction);
+ 
+@@ -99,4 +101,5 @@
+ 	Napi::Reference<Napi::Value> logger;
+ 	std::set<Statement*, CompareStatement> stmts;
+ 	std::set<Backup*, CompareBackup> backups;
++	Napi::FunctionReference update_hook;
+ };
+--- a/src/objects/database.cpp
++++ b/src/objects/database.cpp
+@@ -137,6 +137,7 @@
+ 		PrototypeMethod<Database, &Database::JS_close>("close", addon),
+ 		PrototypeMethod<Database, &Database::JS_defaultSafeIntegers>("defaultSafeIntegers", addon),
+ 		PrototypeMethod<Database, &Database::JS_unsafeMode>("unsafeMode", addon),
++		PrototypeMethod<Database, &Database::JS_updateHook>("updateHook", addon),
+ 	}, addon);
+ }
+ 
+@@ -481,6 +482,38 @@
+ 	return info.Env().Undefined();
+ }
+ 
++// Granola-compatible: db.updateHook(fn) registers fn(op, dbName, table, rowid),
++// called synchronously for every row change; db.updateHook() or a non-function removes it.
++void Database::UpdateHookCallback(void* self, int op, const char* db_name, const char* table, sqlite3_int64 rowid) {
++	Database* db = static_cast<Database*>(self);
++	if (db->update_hook.IsEmpty()) return;
++	Napi::Env env = db->update_hook.Env();
++	Napi::HandleScope scope(env);
++	const char* op_name = op == SQLITE_INSERT ? "INSERT" : op == SQLITE_UPDATE ? "UPDATE" : op == SQLITE_DELETE ? "DELETE" : "UNKNOWN";
++	napi_value args[4] = {
++		StringFromUtf8(env, op_name, -1),
++		StringFromUtf8(env, db_name, -1),
++		StringFromUtf8(env, table, -1),
++		Napi::Number::New(env, static_cast<double>(rowid)),
++	};
++	SafeCall(env, db->update_hook.Value(), env.Undefined(), 4, args);
++	// A hook cannot abort the statement; drop any exception rather than leave it pending.
++	if (env.IsExceptionPending()) env.GetAndClearPendingException();
++}
++
++NODE_METHOD(Database::JS_updateHook) {
++	UNWRAP_OR_RETURN(Database, db, info.This());
++	REQUIRE_DATABASE_OPEN(db);
++	if (info.Length() > 0 && info[0].IsFunction()) {
++		db->update_hook = Napi::Persistent(info[0].As<Napi::Function>());
++		sqlite3_update_hook(db->db_handle, &Database::UpdateHookCallback, db);
++	} else {
++		sqlite3_update_hook(db->db_handle, NULL, NULL);
++		db->update_hook.Reset();
++	}
++	return info.Env().Undefined();
++}
++
+ NODE_GETTER(Database::JS_open) {
+ 	UNWRAP_OR_RETURN(Database, db, info.This());
+ 	return Napi::Boolean::New(info.Env(), db->open);
+--- a/deps/defines.gypi
++++ b/deps/defines.gypi
+@@ -16,6 +16,7 @@
+     'SQLITE_DEFAULT_WAL_SYNCHRONOUS=1',
+     'SQLITE_DQS=0',
+     'SQLITE_ENABLE_COLUMN_METADATA',
++    'SQLITE_ENABLE_BYTECODE_VTAB',
+     'SQLITE_ENABLE_DBSTAT_VTAB',
+     'SQLITE_ENABLE_DESERIALIZE',
+     'SQLITE_ENABLE_FTS3',
+@@ -39,5 +40,5 @@
+     'SQLITE_TRACE_SIZE_LIMIT=32',
+     'SQLITE_USER_AUTHENTICATION=0',
+-    'SQLITE_USE_URI=0',
++    'SQLITE_USE_URI=1',
+   ],
+ }

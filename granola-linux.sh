@@ -21,7 +21,7 @@ mkdir -p "$CACHE_DIR"
 
 step "Checking prerequisites"
 
-for cmd in node npm python3 curl make; do
+for cmd in node npm python3 curl make patch; do
   command -v "$cmd" >/dev/null || die "'$cmd' not found. Please install it."
 done
 
@@ -56,6 +56,12 @@ step "Reading Electron version from the .dmg"
 "$SEVENZZ" e "$DMG" \
   "Granola/Granola.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources/Info.plist" \
   -o"$WORK/fw" -y >/dev/null || die "could not read the .dmg (is it a Granola disk image?)"
+if [[ ! -f "$WORK/fw/Info.plist" ]]; then
+  if "$SEVENZZ" l "$DMG" 2>/dev/null | grep -q "Install Granola.app"; then
+    die "this .dmg is Granola's small web installer, not the app. Download the full image from https://notes.granola.ai/download?full_dmg=true"
+  fi
+  die "no Granola.app with Electron inside this .dmg"
+fi
 EL_VER="$(grep -A1 CFBundleVersion "$WORK/fw/Info.plist" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)"
 [[ -n "$EL_VER" ]] || die "could not determine the Electron version"
 info "Electron $EL_VER"
@@ -129,14 +135,34 @@ BS3="$INSTALL_DIR/resources/app.asar.unpacked/node_modules/better-sqlite3-multip
 BS3_VER="$(node -p "require('$BS3/package.json').version")"
 info "building Granola's fork of v$BS3_VER from source"
 
-cp -r "$BS3" "$WORK/bs3"
 ( cd "$WORK" && npm pack "better-sqlite3-multiple-ciphers@$BS3_VER" --silent >/dev/null \
-    && tar xzf better-sqlite3-multiple-ciphers-*.tgz ) || die "could not fetch binding.gyp from npm"
-cp "$WORK/package/binding.gyp" "$WORK/bs3/"
+    && tar xzf better-sqlite3-multiple-ciphers-*.tgz ) || die "could not fetch better-sqlite3-multiple-ciphers@$BS3_VER from npm"
 
+if [[ -d "$BS3/src" && -d "$BS3/deps" ]]; then
+  cp -r "$BS3" "$WORK/bs3"
+  cp "$WORK/package/binding.gyp" "$WORK/bs3/"
+else
+  # Newer Granola releases (seen with 7.891.3) ship only lib/ and a Mac binary,
+  # without the C++ source. Rebuild their native changes on top of the
+  # upstream npm release instead: patches/better-sqlite3-granola.patch adds
+  # updateHook(fn(op, dbName, table, rowid)), SQLITE_ENABLE_BYTECODE_VTAB and
+  # SQLITE_USE_URI=1 (both options are in the compile-options list of
+  # Granola's Mac binary).
+  # This is a reimplementation, not Granola's own code.
+  info "no C++ source in the bundle; patching upstream v$BS3_VER instead"
+  PATCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches/better-sqlite3-granola.patch"
+  mv "$WORK/package" "$WORK/bs3"
+  patch -p1 -d "$WORK/bs3" <"$PATCH" >/dev/null \
+    || die "patches/better-sqlite3-granola.patch does not apply to v$BS3_VER"
+  ( cd "$WORK/bs3" && npm install --ignore-scripts --omit=dev --silent ) >/dev/null 2>&1 \
+    || die "could not install node-addon-api for the native build"
+fi
+
+# force_build=1: the upstream binding.gyp builds nothing when it thinks a
+# prebuilt binary exists.
 ( cd "$WORK/bs3" && CC="$CC" CXX="$CXX" npx --yes node-gyp rebuild --release \
     --runtime=electron --target="$EL_VER" --arch=x64 \
-    --dist-url=https://electronjs.org/headers ) >"$WORK/build.log" 2>&1 \
+    --dist-url=https://electronjs.org/headers -- -Dforce_build=1 ) >"$WORK/build.log" 2>&1 \
   || { tail -30 "$WORK/build.log"; die "native build failed (full log: $WORK/build.log)"; }
 
 cp "$WORK/bs3/build/Release/better_sqlite3.node" \
