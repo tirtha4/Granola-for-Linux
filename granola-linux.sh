@@ -143,9 +143,11 @@ if [[ -d "$BS3/src" && -d "$BS3/deps" ]]; then
   cp "$WORK/package/binding.gyp" "$WORK/bs3/"
 else
   # Newer Granola releases (seen with 7.891.3) ship only lib/ and a Mac binary,
-  # without the C++ source. Rebuild their two native changes on top of the
+  # without the C++ source. Rebuild their native changes on top of the
   # upstream npm release instead: patches/better-sqlite3-granola.patch adds
-  # updateHook(fn(op, dbName, table, rowid)) and SQLITE_ENABLE_BYTECODE_VTAB.
+  # updateHook(fn(op, dbName, table, rowid)), SQLITE_ENABLE_BYTECODE_VTAB and
+  # SQLITE_USE_URI=1 (both options are in the compile-options list of
+  # Granola's Mac binary).
   # This is a reimplementation, not Granola's own code.
   info "no C++ source in the bundle; patching upstream v$BS3_VER instead"
   PATCH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/patches/better-sqlite3-granola.patch"
