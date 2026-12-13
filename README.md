@@ -6,14 +6,14 @@
 
 ## Run it
 
-1. Download the `.dmg` from [granola.ai/download](https://www.granola.ai/download)
+1. Download the full macOS `.dmg` from [notes.granola.ai/download?full_dmg=true](https://notes.granola.ai/download?full_dmg=true). It is about 300 MB. The regular button on [granola.ai/download](https://www.granola.ai/download) now gives a small `Granola.dmg` (under 1 MB) that only holds an "Install Granola" app that fetches the real one on a Mac, and the script cannot use that file.
 2. Install what you need: `sudo apt install g++-11 nodejs npm python3 curl make`
 3. Run `./granola-linux.sh "Granola - AI Notepad.dmg"`
 4. Open Granola from your app menu and sign in
 
 That is it. The script installs to `~/Applications/granola`, adds a desktop entry, registers the `granola://` sign-in handler, and tests the build before it tells you it worked. Run `./uninstall.sh` to undo it.
 
-Set `INSTALL_DIR=` to install somewhere else. You need x86-64 and g++ 11 or newer. Tested on Pop!\_OS (Ubuntu 20.04 base, glibc 2.32) with Granola 7.452.1 and Electron 42.7.0.
+Set `INSTALL_DIR=` to install somewhere else. You need x86-64 and g++ 11 or newer. Tested on Pop!\_OS (Ubuntu 20.04 base, glibc 2.32) with Granola 7.452.1 and Electron 42.7.0, and on Ubuntu 24.04 (glibc 2.39, g++ 13) with Granola 7.934.1 and Electron 45.6.1.
 
 ## What works
 
@@ -37,7 +37,7 @@ If you would rather not run the script, the conversion takes six steps:
 3. Unzip the Linux runtime into your install folder and delete `resources/default_app.asar`.
 4. Copy `app.asar`, `app.asar.unpacked`, and `icons/` from the bundle into the runtime's `resources/`. Skip every Mac binary, since they all sit behind `darwin` checks.
 5. Patch the platform string inside `app.asar` so it reports `Windows`. Granola's API returns a 500 error for `platform=linux`, so sign-in fails without this.
-6. Rebuild `better-sqlite3-multiple-ciphers` from the C++ source inside `app.asar.unpacked` using g++ 11 or newer. Granola's version adds an `updateHook()` that no public build has.
+6. Rebuild `better-sqlite3-multiple-ciphers` from the C++ source inside `app.asar.unpacked` using g++ 11 or newer. Granola's version adds an `updateHook()` that no public build has. Newer builds (7.934.1) no longer ship that C++ source, only the JS half and a macOS binary. For those the script builds the npm release of the same version with [`patches/`](patches/) applied, which adds `updateHook()` and the `SQLITE_ENABLE_BYTECODE_VTAB` define that Granola's `lib/binding.js` lists as its native changes.
 
 Four of those six fail with errors that do not point at the real cause. `granola-linux.sh` has the exact commands, with comments explaining each one.
 
