@@ -4,7 +4,8 @@ set -euo pipefail
 
 DMG="${1:-}"
 INSTALL_DIR="${INSTALL_DIR:-$HOME/Applications/granola}"
-CACHE_DIR="${CACHE_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/.cache}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+CACHE_DIR="${CACHE_DIR:-$SCRIPT_DIR/.cache}"
 DESKTOP_FILE="${DESKTOP_FILE:-$HOME/.local/share/applications/granola.desktop}"
 RES="Granola/Granola.app/Contents/Resources"
 
@@ -127,12 +128,27 @@ step "Rebuilding better-sqlite3-multiple-ciphers for Linux"
 # binding.gyp is missing from the bundle; take it from the matching npm release.
 BS3="$INSTALL_DIR/resources/app.asar.unpacked/node_modules/better-sqlite3-multiple-ciphers"
 BS3_VER="$(node -p "require('$BS3/package.json').version")"
-info "building Granola's fork of v$BS3_VER from source"
 
-cp -r "$BS3" "$WORK/bs3"
 ( cd "$WORK" && npm pack "better-sqlite3-multiple-ciphers@$BS3_VER" --silent >/dev/null \
-    && tar xzf better-sqlite3-multiple-ciphers-*.tgz ) || die "could not fetch binding.gyp from npm"
-cp "$WORK/package/binding.gyp" "$WORK/bs3/"
+    && tar xzf better-sqlite3-multiple-ciphers-*.tgz ) || die "could not fetch v$BS3_VER from npm"
+
+if [[ -d "$BS3/src" ]]; then
+  info "building Granola's fork of v$BS3_VER from source"
+  cp -r "$BS3" "$WORK/bs3"
+  cp "$WORK/package/binding.gyp" "$WORK/bs3/"
+else
+  # Newer Granola builds (seen in 7.934.1) ship only the JS half of the fork
+  # and a macOS binary, with no C++ source. Rebuild the stock npm release with
+  # the two native changes Granola's lib/binding.js names: updateHook() and
+  # SQLITE_ENABLE_BYTECODE_VTAB. The patch also forces a source build.
+  PATCH="$SCRIPT_DIR/patches/better-sqlite3-multiple-ciphers-$BS3_VER-granola.patch"
+  [[ -f "$PATCH" ]] || die "this Granola build ships no C++ source for v$BS3_VER and there is no $PATCH"
+  info "this Granola build ships no C++ source; patching npm v$BS3_VER instead"
+  mv "$WORK/package" "$WORK/bs3"
+  patch -p1 --quiet -d "$WORK/bs3" < "$PATCH" || die "could not apply $(basename "$PATCH")"
+  ( cd "$WORK/bs3" && npm install --omit=dev --ignore-scripts --no-audit --no-fund --silent ) \
+    || die "could not install node-addon-api"
+fi
 
 ( cd "$WORK/bs3" && CC="$CC" CXX="$CXX" npx --yes node-gyp rebuild --release \
     --runtime=electron --target="$EL_VER" --arch=x64 \
